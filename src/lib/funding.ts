@@ -18,11 +18,20 @@ import {
 } from "@/lib/services/flutterwave";
 import { creditWallet } from "@/lib/wallet";
 import { nairaToKobo } from "@/lib/money";
+import {
+  createBillStackVirtualAccount,
+  getBillStackVirtualAccountBank,
+  getBillStackTransaction,
+  isBillStackEnabled,
+  normalizeBillStackPhone,
+} from "@/lib/services/billstack";
 
-export type FundingProvider = "palmpay" | "flutterwave";
+export type FundingProvider = "billstack" | "palmpay" | "flutterwave";
 
 export function normalizeFundingProvider(value: unknown): FundingProvider {
-  return value === "palmpay" ? "palmpay" : "flutterwave";
+  // BillStack is the only funding option exposed by the app.
+  void value;
+  return "billstack";
 }
 
 function syntheticEmail(phone: string | null | undefined, userId: string) {
@@ -86,6 +95,12 @@ export function getFundingConfig() {
   return {
     requiresKyc: true as const,
     providers: {
+      billstack: {
+        id: "billstack" as const,
+        label: "BillStack",
+        bankName: getBillStackVirtualAccountBank() || "BillStack",
+        enabled: isBillStackEnabled() && Boolean(getBillStackVirtualAccountBank()),
+      },
       palmpay: {
         id: "palmpay" as const,
         label: "PalmPay",
@@ -98,25 +113,16 @@ export function getFundingConfig() {
         ...flutterwave,
       },
     },
-    /** True if at least one funding provider is configured */
-    anyEnabled: palmpay.enabled || flutterwave.enabled,
-    /** @deprecated use anyEnabled or providers.*.enabled */
-    enabled: palmpay.enabled || flutterwave.enabled,
-    /** @deprecated prefer providers.palmpay */
-    provider: "palmpay" as const,
-    // PalmPay top-level fields for older callers
-    appIdConfigured: palmpay.appIdConfigured,
-    privateKeyConfigured: palmpay.privateKeyConfigured,
-    publicKeyConfigured: palmpay.publicKeyConfigured,
-    baseUrl: palmpay.baseUrl,
-    bankName: palmpay.bankName,
-    env: palmpay.env,
+    /** BillStack is the only provider available for new funding accounts. */
+    anyEnabled: isBillStackEnabled() && Boolean(getBillStackVirtualAccountBank()),
+    enabled: isBillStackEnabled() && Boolean(getBillStackVirtualAccountBank()),
+    provider: "billstack" as const,
   };
 }
 
 export async function getFundingAccount(
   userId: string,
-  provider: FundingProvider = "flutterwave",
+  provider: FundingProvider = "billstack",
 ) {
   const user = await prisma.user.findUnique({ where: { id: userId } });
   const existing = await prisma.virtualAccount.findUnique({
@@ -146,6 +152,79 @@ export async function getFundingAccount(
     provider,
     configured: providerConfig.enabled,
   };
+}
+
+export async function getOrCreateBillStackAccount(userId: string) {
+  if (!isBillStackEnabled()) {
+    return { error: "BillStack funding is not configured. Set BILLSTACK_SECRET_KEY.", status: 503 as const };
+  }
+  const bank = getBillStackVirtualAccountBank();
+  if (!bank) return { error: "BILLSTACK_VIRTUAL_ACCOUNT_BANK must be 9PSB, SAFEHAVEN, PROVIDUS, or PALMPAY.", status: 503 as const };
+
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user) return { error: "User not found", status: 404 as const };
+  const existing = await prisma.virtualAccount.findUnique({ where: { userId_provider: { userId, provider: "billstack" } } });
+  if (existing?.status === "ACTIVE" && !parseJsonField(existing.raw).dev) {
+    return { existing: true as const, account: publicAccount(existing), provider: "billstack" as const };
+  }
+
+  const identity = resolveIdentity(user);
+  if (!identity) {
+    return { error: "Complete KYC first: add your BVN or NIN under Profile, then create your BillStack funding account.", code: "KYC_REQUIRED", status: 400 as const };
+  }
+  const phone = normalizeBillStackPhone(user.phone || "");
+  if (!phone) return { error: "Add a valid Nigerian phone number under Profile before creating a BillStack account.", status: 400 as const };
+
+  const customerName = user.name.trim() || "ODS User";
+  const [firstName, ...lastNames] = customerName.split(/\s+/).filter(Boolean);
+  // Stable merchant reference makes safe retries possible after network timeouts.
+  const reference = `ods_billstack_${user.id}`;
+  const email = user.email?.trim() || syntheticEmail(phone, user.id);
+  const result = await createBillStackVirtualAccount({
+    reference,
+    email,
+    phone,
+    firstName: firstName || "User",
+    lastName: lastNames.join(" ") || "ODS",
+    bank,
+    idType: identity.identityType === "personal_nin" ? "nin" : "bvn",
+    idNumber: identity.licenseNumber,
+  });
+  if (result.status !== "success") {
+    return {
+      error: result.indeterminate
+        ? "BillStack may have created your funding account, but the response was not confirmed. Refresh this page before trying again."
+        : result.reason || "Unable to create BillStack funding account.",
+      status: result.indeterminate ? 503 as const : 400 as const,
+    };
+  }
+
+  const account = await prisma.virtualAccount.upsert({
+    where: { userId_provider: { userId, provider: "billstack" } },
+    create: {
+      userId,
+      provider: "billstack",
+      accountNumber: result.accountNumber,
+      bankName: result.bankName,
+      accountName: result.accountName,
+      // BillStack puts the request's merchant reference in webhook `merchant_reference`.
+      accountReference: reference,
+      isPermanent: true,
+      status: "ACTIVE",
+      raw: JSON.stringify({ ...(result.payload ?? {}), identityType: identity?.identityType, kycAttached: Boolean(identity) }),
+    },
+    update: {
+      accountNumber: result.accountNumber,
+      bankName: result.bankName,
+      accountName: result.accountName,
+      accountReference: reference,
+      isPermanent: true,
+      status: "ACTIVE",
+      raw: JSON.stringify({ ...(result.payload ?? {}), identityType: identity?.identityType, kycAttached: Boolean(identity) }),
+    },
+  });
+  if (!user.email) await prisma.user.update({ where: { id: userId }, data: { email } });
+  return { existing: false as const, account: publicAccount(account), kycRequired: false as const, provider: "billstack" as const };
 }
 
 /** @deprecated use getFundingAccount(userId, "palmpay") */
@@ -396,6 +475,7 @@ export async function getOrCreateFundingAccount(
   provider: FundingProvider,
   opts?: { forceRecreate?: boolean },
 ) {
+  if (provider === "billstack") return getOrCreateBillStackAccount(userId);
   if (provider === "flutterwave") {
     return getOrCreateFlutterwaveAccount(userId, opts);
   }
@@ -419,6 +499,102 @@ function readNumber(value: unknown) {
     if (Number.isFinite(parsed)) return parsed;
   }
   return null;
+}
+
+/** Verify BillStack reserved-account notifications before crediting the wallet. */
+export async function handleBillStackWebhook(rawBody: string): Promise<{
+  status: number;
+  body: Record<string, unknown>;
+}> {
+  let parsed: unknown;
+  try { parsed = JSON.parse(rawBody); } catch {
+    return { status: 400, body: { status: false, message: "Invalid webhook payload." } };
+  }
+  if (!isRecord(parsed) || readString(parsed.event).toUpperCase() !== "PAYMENT_NOTIFICATION" || !isRecord(parsed.data)) {
+    return { status: 400, body: { status: false, message: "Unsupported webhook event." } };
+  }
+  const eventData = parsed.data;
+  if (readString(eventData.type).toUpperCase() !== "RESERVED_ACCOUNT_TRANSACTION") {
+    return { status: 200, body: { status: true, message: "Event acknowledged." } };
+  }
+  const accountData = isRecord(eventData.account) ? eventData.account : {};
+  const transactionReference = readString(eventData.reference);
+  const accountReference = readString(eventData.merchant_reference);
+  const sessionId = readString(eventData.wiaxy_ref) || readString(eventData.transaction_ref);
+  const webhookAccountNumber = readString(accountData.account_number);
+  const webhookAmount = readNumber(eventData.amount);
+  if (!transactionReference || !accountReference || !sessionId) {
+    return { status: 400, body: { status: false, message: "Deposit reference is missing." } };
+  }
+
+  let verified: Record<string, unknown>;
+  try { verified = await getBillStackTransaction(sessionId); } catch (error) {
+    console.error("[billstack-webhook] transaction verification failed", error instanceof Error ? error.message : "Unknown error");
+    return { status: 503, body: { status: false, message: "Unable to verify this BillStack payment. Please retry." } };
+  }
+  const verifiedSession = readString(verified.session_id) || readString(verified.transaction_ref);
+  const verifiedAccountNumber = readString(verified.nuban);
+  const amountNaira = readNumber(verified.amount);
+  const providerStatus = readString(verified.status).toUpperCase();
+  if (readString(verified.reference) !== transactionReference || verifiedSession !== sessionId ||
+      (webhookAccountNumber && verifiedAccountNumber && webhookAccountNumber !== verifiedAccountNumber)) {
+    console.error("[billstack-webhook] verified payment references did not match the webhook");
+    return { status: 400, body: { status: false, message: "BillStack payment details did not match." } };
+  }
+  if (providerStatus !== "PAID" && !(providerStatus === "SUCCESS" && verified.is_settled === true)) {
+    return { status: 503, body: { status: false, message: "BillStack has not confirmed this payment as paid yet. Please retry." } };
+  }
+  if (!amountNaira || amountNaira <= 0 || (webhookAmount != null && Math.abs(webhookAmount - amountNaira) > 0.01)) {
+    return { status: 400, body: { status: false, message: "BillStack payment amount did not match." } };
+  }
+
+  const virtualAccount = await prisma.virtualAccount.findFirst({ where: { provider: "billstack", accountReference } });
+  if (!virtualAccount || (verifiedAccountNumber && virtualAccount.accountNumber !== verifiedAccountNumber)) {
+    console.error("[billstack-webhook] no matching BillStack account", { accountReference });
+    return { status: 404, body: { status: false, message: "Deposit account could not be matched." } };
+  }
+  const uniqueReference = `billstack_${sessionId}`.slice(0, 48);
+  const existingEvent = await prisma.providerEvent.findUnique({ where: { externalEventId: uniqueReference } });
+  if (existingEvent?.processedAt) return { status: 200, body: { status: true, message: "Payment already processed." } };
+  if (existingEvent && (existingEvent.provider !== "billstack" || existingEvent.reference !== accountReference)) {
+    return { status: 409, body: { status: false, message: "Webhook reference was already used." } };
+  }
+  if (!existingEvent) {
+    await prisma.providerEvent.create({ data: {
+      externalEventId: uniqueReference,
+      provider: "billstack",
+      reference: accountReference,
+      status: "success",
+      payload: JSON.stringify({ event: "PAYMENT_NOTIFICATION", sessionId, amountNaira, accountNumber: verifiedAccountNumber }),
+    } }).catch(async (error: unknown) => {
+      const raced = await prisma.providerEvent.findUnique({ where: { externalEventId: uniqueReference } });
+      if (!raced || raced.provider !== "billstack" || raced.reference !== accountReference) throw error;
+    });
+  }
+
+  const credited = await creditWallet({
+    userId: virtualAccount.userId,
+    amountKobo: nairaToKobo(amountNaira),
+    category: "wallet_funding",
+    label: "BillStack bank transfer",
+    reference: uniqueReference,
+    meta: {
+      provider: "billstack",
+      providerReference: transactionReference,
+      sessionId,
+      accountReference,
+      accountNumber: virtualAccount.accountNumber,
+      bankName: virtualAccount.bankName,
+      amountNaira,
+      settlementVerified: true,
+    },
+  });
+  if (!credited.ok) {
+    console.error("[billstack-webhook] wallet credit failed", credited.error);
+    return { status: 503, body: { status: false, message: "Payment could not be credited yet. Please retry." } };
+  }
+  await prisma.providerEvent.update({ where: { externalEventId: uniqueReference }, data: { processedAt: new Date() } });
+  return { status: 200, body: { status: true, message: credited.duplicate ? "Payment already processed." : "successful" } };
 }
 
 /** PalmPay webhook handler — returns status + plain-text body. */

@@ -7,8 +7,7 @@ Mobile-first Next.js app for **data, airtime, bills**, wallet funding, and gold/
 - **Next.js 14** (App Router) + TypeScript + Tailwind  
 - **Prisma** + PostgreSQL  
 - **ASBDATA** — data, airtime, bills  
-- **PalmPay** — permanent virtual account funding + webhook  
-- **Flutterwave** — secondary permanent VA funding + webhook (MafitaPay pattern)  
+- **BillStack** — permanent virtual account funding + signed webhook
 - **Termii** — OTP SMS  
 - **GoldAPI** — gold price (optional)  
 - JWT session cookie, PIN hashed with bcrypt  
@@ -53,13 +52,13 @@ See **[DEPLOY.md](DEPLOY.md)** for Render Blueprint (`render.yaml`).
 src/
   lib/
     prisma.ts, auth.ts, session.ts, wallet.ts, phone.ts, money.ts, funding.ts
-    services/   asbdata, palmpay, termii, goldapi
+    services/   asbdata, billstack, termii, goldapi
   app/
     (auth)/     login, signup, otp, forgot-pin
     (app)/      home, data, bills, watch, wallet, profile
-    api/        route handlers + webhooks/palmpay
+    api/        route handlers + webhooks/billstack
 prisma/schema.prisma
 render.yaml
 ```
 
-See **PROVIDERS.md** for API keys and production gotchas (PalmPay IP whitelist, Termii DND).
+See **PROVIDERS.md** for API keys and production setup.

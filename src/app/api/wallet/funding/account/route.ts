@@ -19,13 +19,9 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     requiresKyc: true,
     providers: {
-      palmpay: {
-        enabled: config.providers.palmpay.enabled,
-        label: config.providers.palmpay.label,
-      },
-      flutterwave: {
-        enabled: config.providers.flutterwave.enabled,
-        label: config.providers.flutterwave.label,
+      billstack: {
+        enabled: config.providers.billstack.enabled,
+        label: config.providers.billstack.label,
       },
     },
     anyProviderEnabled: config.enabled,
@@ -63,7 +59,7 @@ export async function POST(req: NextRequest) {
     provider: FundingProvider;
   };
 
-  const label = provider === "flutterwave" ? "Flutterwave" : "PalmPay";
+  const label = "BillStack";
 
   return NextResponse.json({
     success: true,

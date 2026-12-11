@@ -26,21 +26,7 @@ type Account = {
   kycIncomplete?: boolean;
 };
 
-const PROVIDER_META: Record<
-  FundingProviderId,
-  { label: string; short: string; createLabel: string }
-> = {
-  palmpay: {
-    label: "PalmPay",
-    short: "PalmPay",
-    createLabel: "Create PalmPay account",
-  },
-  flutterwave: {
-    label: "Flutterwave",
-    short: "Flutterwave",
-    createLabel: "Create Flutterwave account",
-  },
-};
+const PROVIDER_META = { label: "BillStack", createLabel: "Create BillStack account" };
 
 function applySnapshotLocal(
   snapshot: WalletSnapshot,
@@ -50,7 +36,6 @@ function applySnapshotLocal(
     setAccount: (v: Account | null) => void;
     setKycReady: (v: boolean) => void;
     setConfigured: (v: boolean) => void;
-    setFundingProvider: (v: FundingProviderId) => void;
     setProviders: (v: WalletSnapshot["providers"]) => void;
   },
 ) {
@@ -59,7 +44,6 @@ function applySnapshotLocal(
   setters.setAccount(snapshot.account ? { ...snapshot.account } : null);
   setters.setKycReady(snapshot.kycReady);
   setters.setConfigured(snapshot.configured);
-  if (snapshot.fundingProvider) setters.setFundingProvider(snapshot.fundingProvider);
   if (snapshot.providers) setters.setProviders(snapshot.providers);
 }
 
@@ -73,9 +57,7 @@ export default function WalletPage() {
   );
   const [kycReady, setKycReady] = useState(wallet?.kycReady ?? false);
   const [configured, setConfigured] = useState(wallet?.configured ?? false);
-  const [fundingProvider, setFundingProvider] = useState<FundingProviderId>(
-    wallet?.fundingProvider ?? "flutterwave",
-  );
+  const fundingProvider: FundingProviderId = "billstack";
   const [providers, setProviders] = useState(wallet?.providers);
   /** True while account/balance section is resolving (not for create/simulate). */
   const [shellLoading, setShellLoading] = useState(!wallet);
@@ -99,7 +81,6 @@ export default function WalletPage() {
     if (wallet.account) setAccount({ ...wallet.account });
     setKycReady(wallet.kycReady);
     setConfigured(wallet.configured);
-    if (wallet.fundingProvider) setFundingProvider(wallet.fundingProvider);
     if (wallet.providers) setProviders(wallet.providers);
   }, [wallet]);
 
@@ -109,7 +90,6 @@ export default function WalletPage() {
     setAccount,
     setKycReady,
     setConfigured,
-    setFundingProvider,
     setProviders,
   };
 
@@ -123,8 +103,7 @@ export default function WalletPage() {
         ]);
         const balanceData = await balanceRes.json();
         const accountData = await accountRes.json();
-        const nextProvider: FundingProviderId =
-          accountData.provider === "flutterwave" ? "flutterwave" : "palmpay";
+        const nextProvider: FundingProviderId = "billstack";
 
         const snapshot: WalletSnapshot = {
           balanceKobo: balanceData.balanceKobo ?? 0,
@@ -169,20 +148,13 @@ export default function WalletPage() {
       applySnapshotLocal(wallet, localSetters);
       setShellLoading(false);
       // Still revalidate quietly so we don't show a stale cached balance after funding
-      void loadForProvider(wallet.fundingProvider ?? "flutterwave", { quiet: true });
+      void loadForProvider("billstack", { quiet: true });
       return;
     }
 
-    void loadForProvider("flutterwave");
+    void loadForProvider("billstack");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  async function selectProvider(provider: FundingProviderId) {
-    if (provider === fundingProvider && account) return;
-    setFundingProvider(provider);
-    setAccount(null);
-    await loadForProvider(provider);
-  }
 
   async function refreshAccount() {
     setRefreshing(true);
@@ -273,9 +245,8 @@ export default function WalletPage() {
     }
   }
 
-  const meta = PROVIDER_META[fundingProvider];
-  const palmpayEnabled = providers?.palmpay?.enabled ?? true;
-  const flutterwaveEnabled = providers?.flutterwave?.enabled ?? false;
+  const meta = PROVIDER_META;
+  const billstackEnabled = providers?.billstack?.enabled ?? configured;
 
   return (
     <div className="animate-fade-up pb-28 relative z-0">
@@ -302,28 +273,7 @@ export default function WalletPage() {
 
         <div className="section-label mt-7 mb-3">Fund via bank transfer</div>
         <div className="flex items-center justify-between gap-2 -mt-1 mb-3">
-          <div className="inline-flex rounded-full border border-gray-200 dark:border-gray-700 p-0.5 bg-white/70 dark:bg-gray-900/40">
-            {(["flutterwave", "palmpay"] as FundingProviderId[]).map((id) => {
-              const enabled = id === "palmpay" ? palmpayEnabled : flutterwaveEnabled;
-              const active = fundingProvider === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => void selectProvider(id)}
-                  disabled={busy || shellLoading}
-                  className={`rounded-full px-3.5 py-1.5 text-[11px] font-semibold transition-colors ${
-                    active
-                      ? "bg-brand-ink text-white"
-                      : "text-gray-600 dark:text-gray-300"
-                  } ${!enabled && !active ? "opacity-50" : ""}`}
-                >
-                  {PROVIDER_META[id].short}
-                  {!enabled ? " · off" : ""}
-                </button>
-              );
-            })}
-          </div>
+          <div className="text-xs font-semibold text-brand-muted">BillStack virtual account</div>
           <button
             type="button"
             onClick={() => void refreshAccount()}
@@ -397,12 +347,12 @@ export default function WalletPage() {
           <button
             type="button"
             onClick={() => void createAccount(false)}
-            disabled={busy || !kycReady || !configured}
+            disabled={busy || (billstackEnabled && !kycReady) || !billstackEnabled}
             className="btn-primary mb-3"
           >
             {busy
               ? "Creating account…"
-              : !configured
+              : !billstackEnabled
                 ? `${meta.label} not configured`
                 : meta.createLabel}
           </button>

@@ -15,65 +15,31 @@
 
 Without a token the app uses **simulated** purchases and a small fallback plan list.
 
-## 2. PalmPay (wallet funding) — https://docs.palmpay.com/
+## 2. BillStack (wallet funding) — https://billstack.co/
 
-Permanent **virtual account** flow (same pattern as MafitaPay / onlinedatasub monorepo):
+The Wallet page provisions a permanent BillStack virtual account, then credits transfers only after validating the BillStack webhook and confirming the transaction through BillStack's transaction lookup API.
 
-1. User adds **BVN or NIN** on Profile  
-2. `POST /api/wallet/funding/account` creates a permanent VA  
-3. User transfers from any bank app  
-4. PalmPay webhook `POST /api/webhooks/palmpay` credits wallet (idempotent)  
-5. Response body must be plain text **`success`**
+1. User adds a valid Nigerian phone number and BVN or NIN on Profile.
+2. `POST /api/wallet/funding/account` creates the BillStack account.
+3. User transfers to the displayed account from any bank app.
+4. BillStack sends `PAYMENT_NOTIFICATION` to `POST /api/webhooks/billstack`.
+5. The app checks `x-wiaxy-timestamp` and `x-wiaxy-signature-256`, verifies the transaction, then credits the wallet once.
 
-Env:
-
-```env
-PALMPAY_ENV=sandbox|live
-PALMPAY_APP_ID=
-PALMPAY_MERCHANT_PRIVATE_KEY=
-PALMPAY_PUBLIC_KEY=
-PALMPAY_MERCHANT_PUBLIC_KEY=
-PALMPAY_COUNTRY_CODE=NG
-```
-
-**Production checklist**
-
-1. Whitelist server public IP in PalmPay console  
-2. Register HTTPS webhook URL  
-3. `orderAmount` is **kobo** — do not divide twice  
-4. KYC required or banks show “recipient KYC incomplete”
-
-## 3. Flutterwave (secondary wallet funding) — https://developer.flutterwave.com/
-
-Permanent **static virtual account** (cloned from MafitaPay):
-
-1. User adds **BVN or NIN** on Profile  
-2. Wallet → select **Flutterwave** → create funding account  
-3. `POST /api/wallet/funding/account` with `{ "provider": "flutterwave" }`  
-   creates a permanent VA (`is_permanent: true` + bvn/nin)  
-4. User transfers from any bank app  
-5. Flutterwave webhook `POST /api/webhooks/flutterwave` credits wallet (idempotent)  
-6. Matches deposits by `tx_ref` starting with `static_va_` or VA account number  
-
-Env:
+Set these environment variables in Vercel:
 
 ```env
-FLUTTERWAVE_SECRET_KEY=FLWSECK_TEST-...
-FLUTTERWAVE_SECRET_HASH=your-dashboard-secret-hash
-# optional
-FLUTTERWAVE_BASE_URL=https://api.flutterwave.com/v3
+BILLSTACK_SECRET_KEY=your-secret-key
+# Optional: 9PSB, SAFEHAVEN, PROVIDUS, or PALMPAY (default PALMPAY)
+BILLSTACK_VIRTUAL_ACCOUNT_BANK=PALMPAY
 ```
 
-**Production checklist**
+Register this production webhook URL with BillStack:
 
-1. Register HTTPS webhook URL in Flutterwave dashboard → Settings → Webhooks  
-   `https://YOUR-HOST/api/webhooks/flutterwave`  
-2. Set the same **Secret hash** as `FLUTTERWAVE_SECRET_HASH`  
-3. Subscribe to `charge.completed` (bank transfer / virtual account)  
-4. Amounts from Flutterwave are **NGN** (major units) — converted to kobo on credit  
-5. Prefer `amount_settled` when verifying the transaction  
+```text
+https://YOUR-HOST/api/webhooks/billstack
+```
 
-Users can hold **both** PalmPay and Flutterwave permanent accounts; Wallet page has a provider toggle.
+BillStack account creation requires the user's BVN or NIN and a valid Nigerian phone number. Configure the webhook with BillStack's signed notification headers. Legacy PalmPay and Flutterwave webhook routes remain available to settle transfers sent to previously issued accounts; the app no longer offers those providers for new accounts.
 
 ## 4. Termii (OTP/SMS) — https://termii.com
 

@@ -28,7 +28,7 @@ export type WalletTransaction = {
   [key: string]: unknown;
 };
 
-export type FundingProviderId = "palmpay" | "flutterwave";
+export type FundingProviderId = "billstack";
 
 export type WalletSnapshot = {
   balanceKobo: number;
@@ -45,8 +45,7 @@ export type WalletSnapshot = {
   configured: boolean;
   fundingProvider?: FundingProviderId;
   providers?: {
-    palmpay: { enabled: boolean; label: string };
-    flutterwave: { enabled: boolean; label: string };
+    billstack: { enabled: boolean; label: string };
   };
 };
 
