@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { hashPin } from "@/lib/auth";
 import { validateNgPhone } from "@/lib/phone";
 import { isProfileComplete } from "@/lib/google-oauth";
+import { getOrCreateBillStackAccount } from "@/lib/funding";
 
 /**
  * Completes first-time setup: phone + KYC + PIN.
@@ -69,5 +70,16 @@ export async function POST(req: NextRequest) {
     },
   });
 
-  return NextResponse.json({ ok: true });
+  // The phone and identity now exist on the user record, so BillStack can
+  // provision the permanent account as part of onboarding. This helper is
+  // idempotent and reuses an existing account if the request is retried.
+  let fundingAccountCreated = false;
+  try {
+    const result = await getOrCreateBillStackAccount(user.id);
+    fundingAccountCreated = !("error" in result);
+  } catch {
+    console.error("[complete-profile] automatic BillStack account creation failed");
+  }
+
+  return NextResponse.json({ ok: true, fundingAccountCreated });
 }

@@ -106,7 +106,7 @@ export default function CompleteProfilePage() {
       setPin("");
       return;
     }
-    router.push("/home");
+    router.push(data.fundingAccountCreated === false ? "/wallet?fundingSetup=retry" : "/home");
   }
 
   if (!ready) {

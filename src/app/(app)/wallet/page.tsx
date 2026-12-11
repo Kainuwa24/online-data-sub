@@ -65,10 +65,20 @@ export default function WalletPage() {
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [fundingSetupNeedsRetry, setFundingSetupNeedsRetry] = useState(false);
   const [simAmount, setSimAmount] = useState("2000");
   const isDev = process.env.NODE_ENV === "development";
   const initialLoadDone = useRef(false);
   const hasCachedWallet = Boolean(wallet);
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("fundingSetup") === "retry") {
+      setFundingSetupNeedsRetry(true);
+      url.searchParams.delete("fundingSetup");
+      window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+  }, []);
 
   // Auto-update balance after bank transfers / webhooks (no full page reload)
   useLiveWallet({ intervalMs: 6_000, toastOnCredit: true });
@@ -272,6 +282,11 @@ export default function WalletPage() {
         </div>
 
         <div className="section-label mt-7 mb-3">Fund via bank transfer</div>
+        {fundingSetupNeedsRetry && !account && (
+          <div className="rounded-xl border border-amber-200/80 bg-amber-50 p-4 mb-3 text-xs font-body text-amber-900 leading-relaxed">
+            Your profile was saved, but BillStack could not create your funding account automatically. Try creating it below.
+          </div>
+        )}
         <div className="flex items-center justify-between gap-2 -mt-1 mb-3">
           <div className="text-xs font-semibold text-brand-muted">BillStack virtual account</div>
           <button
