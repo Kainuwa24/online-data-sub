@@ -41,12 +41,37 @@ const QUICK_ACTIONS = [
   { icon: Tv, label: "Cable TV", href: "/bills", tint: "bg-violet-50 text-violet-700" },
 ] as const;
 
+const HOME_BANNERS = [
+  {
+    href: "/watch",
+    icon: TrendingUp,
+    eyebrow: "Watch · preview",
+    title: "Gold & markets — watch only",
+  },
+  {
+    href: "/exchange",
+    icon: ArrowLeftRight,
+    eyebrow: "FX · to naira",
+    title: "USD, GBP, EUR & more → ₦",
+  },
+] as const;
+
 export default function HomePage() {
   const { profile, wallet, setProfile, setWallet, setHistory } = useAppCache();
   // Only the live server bits skeleton — shell UI always stays up.
   const [refreshing, setRefreshing] = useState(!(profile && wallet));
   const [error, setError] = useState<string | null>(null);
+  const [activeBanner, setActiveBanner] = useState(0);
+  const [bannerPaused, setBannerPaused] = useState(false);
   const initialLoadDone = useRef(false);
+
+  useEffect(() => {
+    if (bannerPaused || HOME_BANNERS.length < 2) return;
+    const timer = window.setInterval(() => {
+      setActiveBanner((current) => (current + 1) % HOME_BANNERS.length);
+    }, 6500);
+    return () => window.clearInterval(timer);
+  }, [bannerPaused]);
 
   // Keep home balance/transactions fresh after bank funding webhooks
   useLiveWallet({ intervalMs: 8_000, toastOnCredit: true });
@@ -209,47 +234,65 @@ export default function HomePage() {
         </div>
       </div>
 
-      {/* Watch banners — gold/stocks + FX */}
-      <div className="px-5 pt-5 space-y-2.5">
-        <Link
-          href="/watch"
-          className="gold-watch-card flex items-center justify-between rounded-2xl px-4 py-3.5 active:scale-[0.99] transition-transform shadow-soft"
+      {/* Home banners — one card at a time */}
+      <div className="px-5 pt-5">
+        <div
+          role="region"
+          aria-label="Explore"
+          aria-roledescription="carousel"
+          onMouseEnter={() => setBannerPaused(true)}
+          onMouseLeave={() => setBannerPaused(false)}
+          onFocusCapture={() => setBannerPaused(true)}
+          onBlurCapture={(event) => {
+            const nextTarget = event.relatedTarget;
+            if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) {
+              setBannerPaused(false);
+            }
+          }}
         >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="gold-watch-icon h-10 w-10 rounded-xl shadow-soft flex items-center justify-center shrink-0">
-              <TrendingUp size={18} className="text-brand-gold" strokeWidth={2} />
-            </div>
-            <div className="min-w-0">
-              <div className="text-[11px] uppercase tracking-[0.08em] font-semibold text-brand-gold font-body">
-                Watch · preview
-              </div>
-              <div className="text-sm font-display font-bold text-brand-ink mt-0.5 truncate">
-                Gold & markets — watch only
-              </div>
-            </div>
+          {HOME_BANNERS.map((banner, index) => {
+            if (index !== activeBanner) return null;
+            const Icon = banner.icon;
+            return (
+              <Link
+                key={banner.href}
+                href={banner.href}
+                aria-roledescription="slide"
+                aria-label={`${banner.eyebrow}: ${banner.title}`}
+                className="gold-watch-card flex items-center justify-between rounded-2xl px-4 py-3.5 active:scale-[0.99] transition-transform shadow-soft"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="gold-watch-icon h-10 w-10 rounded-xl shadow-soft flex items-center justify-center shrink-0">
+                    <Icon size={18} className="text-brand-gold" strokeWidth={2} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[11px] uppercase tracking-[0.08em] font-semibold text-brand-gold font-body">
+                      {banner.eyebrow}
+                    </div>
+                    <div className="text-sm font-display font-bold text-brand-ink mt-0.5 truncate">
+                      {banner.title}
+                    </div>
+                  </div>
+                </div>
+                <ChevronRight size={18} className="text-brand-gold shrink-0" />
+              </Link>
+            );
+          })}
+          <div role="group" aria-label="Choose banner" className="mt-2 flex justify-center gap-1.5">
+            {HOME_BANNERS.map((banner, index) => (
+              <button
+                key={banner.href}
+                type="button"
+                aria-label={`Show ${banner.eyebrow} banner`}
+                aria-pressed={activeBanner === index}
+                onClick={() => setActiveBanner(index)}
+                className={`h-1.5 rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:ring-offset-2 ${
+                  activeBanner === index ? "w-5 bg-brand-blue" : "w-1.5 bg-brand-line"
+                }`}
+              />
+            ))}
           </div>
-          <ChevronRight size={18} className="text-brand-gold shrink-0" />
-        </Link>
-
-        <Link
-          href="/exchange"
-          className="gold-watch-card flex items-center justify-between rounded-2xl px-4 py-3.5 active:scale-[0.99] transition-transform shadow-soft"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="gold-watch-icon h-10 w-10 rounded-xl shadow-soft flex items-center justify-center shrink-0">
-              <ArrowLeftRight size={18} className="text-brand-gold" strokeWidth={2} />
-            </div>
-            <div className="min-w-0">
-              <div className="text-[11px] uppercase tracking-[0.08em] font-semibold text-brand-gold font-body">
-                FX · to naira
-              </div>
-              <div className="text-sm font-display font-bold text-brand-ink mt-0.5 truncate">
-                USD, GBP, EUR & more → ₦
-              </div>
-            </div>
-          </div>
-          <ChevronRight size={18} className="text-brand-gold shrink-0" />
-        </Link>
+        </div>
       </div>
 
       {/* Recent activity — only this section waits on the server */}
