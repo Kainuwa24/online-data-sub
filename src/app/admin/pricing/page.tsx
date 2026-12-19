@@ -2,6 +2,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { Pencil, Plus, X } from "lucide-react";
 import { requireAdminUser, writeAdminAudit } from "@/lib/admin";
+import { ConfirmSubmitButton } from "@/components/admin/ConfirmSubmitButton";
 import { prisma } from "@/lib/prisma";
 import {
   loadPricingRulesForAdmin,
@@ -123,6 +124,28 @@ async function toggleRule(formData: FormData) {
   revalidatePath("/admin/pricing");
 }
 
+async function deleteRule(formData: FormData) {
+  "use server";
+
+  const { access } = await requireAdminUser("OPERATOR");
+  const id = String(formData.get("id") || "");
+  const existing = await prisma.pricingRule.findUnique({ where: { id } });
+  if (!existing) redirect("/admin/pricing?error=not-found");
+
+  await prisma.pricingRule.delete({ where: { id } });
+  await writeAdminAudit({
+    actorAdminId: access.id,
+    action: "PRICING_RULE_DELETE",
+    targetType: "PricingRule",
+    targetId: id,
+    before: existing,
+    metadata: { target: describeScope(existing), margin: describeMargin(existing) },
+  });
+
+  revalidatePath("/admin/pricing");
+  redirect("/admin/pricing?success=deleted");
+}
+
 async function updateRule(formData: FormData) {
   "use server";
 
@@ -193,7 +216,7 @@ async function updateRule(formData: FormData) {
 
 type PlanType = string;
 
-export default async function AdminPricingPage({ searchParams }: { searchParams: { error?: string } }) {
+export default async function AdminPricingPage({ searchParams }: { searchParams: { error?: string; success?: string } }) {
   await requireAdminUser("OPERATOR");
 
   const [rules, plans] = await Promise.all([loadPricingRulesForAdmin(), getCachedDataPlans()]);
@@ -208,7 +231,17 @@ export default async function AdminPricingPage({ searchParams }: { searchParams:
     <div className="space-y-5">
       {searchParams.error === "duplicate" && (
         <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900">
-          A pricing rule already exists for that target. Edit the existing rule in the table below.
+          A pricing rule already exists for that target. Edit it or delete it from the table below before creating a replacement.
+        </div>
+      )}
+      {searchParams.success === "deleted" && (
+        <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-900">
+          Pricing rule deleted. Plans now use the next matching rule, or the wholesale price if none applies.
+        </div>
+      )}
+      {searchParams.error === "not-found" && (
+        <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900">
+          That pricing rule no longer exists. Refresh the list and try again.
         </div>
       )}
       {/* Create form */}
@@ -321,6 +354,15 @@ export default async function AdminPricingPage({ searchParams }: { searchParams:
                             {rule.active ? <X size={12} /> : <span className="text-xs">✓</span>}
                             {rule.active ? "Disable" : "Enable"}
                           </button>
+                        </form>
+                        <form action={deleteRule} className="inline">
+                          <input type="hidden" name="id" value={rule.id} />
+                          <ConfirmSubmitButton
+                            message={`Delete the ${describeScope(rule)} pricing rule? Plans will use the next matching rule or wholesale price.`}
+                            className="inline-flex items-center justify-center gap-1 rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                          >
+                            Delete
+                          </ConfirmSubmitButton>
                         </form>
                       </div>
 
