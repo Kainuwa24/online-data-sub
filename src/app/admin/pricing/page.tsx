@@ -1,4 +1,5 @@
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { Pencil, Plus, X } from "lucide-react";
 import { requireAdminUser, writeAdminAudit } from "@/lib/admin";
 import { prisma } from "@/lib/prisma";
@@ -64,7 +65,7 @@ async function createRule(formData: FormData) {
       variationCode: body.variationCode,
     },
   });
-  if (existing) throw new Error("A rule for this target already exists");
+  if (existing) redirect("/admin/pricing?error=duplicate");
 
   const rule = await prisma.pricingRule.create({
     data: {
@@ -192,7 +193,7 @@ async function updateRule(formData: FormData) {
 
 type PlanType = string;
 
-export default async function AdminPricingPage() {
+export default async function AdminPricingPage({ searchParams }: { searchParams: { error?: string } }) {
   await requireAdminUser("OPERATOR");
 
   const [rules, plans] = await Promise.all([loadPricingRulesForAdmin(), getCachedDataPlans()]);
@@ -205,6 +206,11 @@ export default async function AdminPricingPage() {
 
   return (
     <div className="space-y-5">
+      {searchParams.error === "duplicate" && (
+        <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900">
+          A pricing rule already exists for that target. Edit the existing rule in the table below.
+        </div>
+      )}
       {/* Create form */}
       <div className="rounded-lg border border-brand-line bg-white p-4 shadow-soft">
         <h2 className="text-xl font-bold text-brand-ink">Profit margins</h2>

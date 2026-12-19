@@ -13,7 +13,27 @@ const globalForPrisma = globalThis as unknown as {
 };
 
 function createClient() {
-  return new PrismaClient();
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl) return new PrismaClient();
+
+  // Vercel functions need Supabase's transaction pooler. A session-mode
+  // Supavisor URL (port 5432) is limited by the database's small session pool.
+  // Keep non-Supabase URLs as configured and use a one-connection Prisma pool
+  // for serverless instances.
+  try {
+    const url = new URL(databaseUrl);
+    if (url.hostname.endsWith(".pooler.supabase.com")) {
+      if (url.port === "5432") url.port = "6543";
+      url.searchParams.set("pgbouncer", "true");
+      url.searchParams.set("connection_limit", "1");
+      return new PrismaClient({ datasources: { db: { url: url.toString() } } });
+    }
+    url.searchParams.set("connection_limit", "1");
+    return new PrismaClient({ datasources: { db: { url: url.toString() } } });
+  } catch {
+    // Preserve Prisma's normal validation/error reporting for non-URL values.
+    return new PrismaClient();
+  }
 }
 
 function isStaleClient(client: PrismaClient | undefined): boolean {
